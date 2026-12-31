@@ -222,7 +222,10 @@ export class Market {
 
   public static assetOnlyMarket(typeName: TypeName, id: string, assets: AssetConfiguration[]): Market {
     for (const asset of assets) {
-      if (coinMetadatas.has(asset.coinType)) { throw new LendingError(`Unknown asset ${asset.coinType}`); }
+      // Metadata keys carry no 0x prefix; accept either form of the type.
+      const known = coinMetadatas.has(asset.coinType)
+        || coinMetadatas.has(asset.coinType.replace(/^0x/, '') as TypeName);
+      if (!known) { throw new LendingError(`Unknown asset ${asset.coinType}`); }
     }
     return new Market(typeName, id, assets, new Map(), coinMetadatas);
   }
@@ -362,7 +365,8 @@ export class Market {
     const borrow = this.getBorrow(asset);
     const reserve = config.reserve;
 
-    return deposit.amount() - borrow.amount() - reserve;
+    const cash = deposit.amount() - borrow.amount() - reserve;
+    return cash > 0n ? cash : 0n;
   }
 
   public getDeposit(asset: TypeName): AssetDeposit {

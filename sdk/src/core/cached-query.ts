@@ -24,8 +24,16 @@ export class CachedQueryClient extends QueryClient {
     this.ttlMs = ttlMs;
   }
 
-  private assetKey(marketType: TypeName, assetType: TypeName): string {
-    return `${marketType}::${assetType}`;
+  // The fetched configuration is valued at the requested price, so the
+  // price is part of the cache key: a different price must not be served
+  // the valuation cached for an earlier one.
+  private assetKey(
+    marketType: TypeName,
+    assetType: TypeName,
+    price: number | Decimal,
+  ): string {
+    const priceKey = price instanceof Decimal ? price.toString() : String(price);
+    return `${marketType}::${assetType}::${priceKey}`;
   }
 
   private emodeKey(marketType: TypeName, emodeGroup: number, assetType: TypeName): string {
@@ -54,7 +62,7 @@ export class CachedQueryClient extends QueryClient {
     assetType: TypeName,
     price: number | Decimal,
   ): Promise<AssetConfiguration> {
-    const key = this.assetKey(marketType, assetType);
+    const key = this.assetKey(marketType, assetType, price);
     const cached = this.assetCache.get(key);
     if (cached && Date.now() < cached.expiresAt) {
       return cached.value;
@@ -74,8 +82,8 @@ export class CachedQueryClient extends QueryClient {
     const uncachedRequests: AssetPrice[] = [];
 
     for (let i = 0; i < assets.length; i++) {
-      const { assetType } = assets[i];
-      const key = this.assetKey(marketType, assetType);
+      const { assetType, price } = assets[i];
+      const key = this.assetKey(marketType, assetType, price);
       const cached = this.assetCache.get(key);
       if (cached && now < cached.expiresAt) {
         promises[i] = cached.value;
@@ -93,7 +101,11 @@ export class CachedQueryClient extends QueryClient {
       for (let i = 0; i < uncachedRequests.length; i++) {
         const idx = i;
         const perAsset = batch.then((arr) => arr[idx]);
-        const key = this.assetKey(marketType, uncachedRequests[i].assetType);
+        const key = this.assetKey(
+          marketType,
+          uncachedRequests[i].assetType,
+          uncachedRequests[i].price,
+        );
         promises[uncachedIndices[i]] = this.trackEntry(
           this.assetCache,
           key,

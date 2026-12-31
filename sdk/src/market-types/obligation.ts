@@ -208,7 +208,7 @@ export class Obligation {
     decimals: number | undefined,
     targetLTV: Decimal = Decimal.fromString('0.8'),
   ): Decimal {
-    if (!decimals) { decimals = market.coinDecimal(assetType); }
+    if (decimals === undefined) { decimals = market.coinDecimal(assetType); }
 
     const amount = this.maxWithdrawInObligation(
       market,
@@ -324,15 +324,24 @@ export class Obligation {
     return totalBorrowValue;
   }
 
-  public surplus(market: Market, _targetLTV: Decimal = Decimal.one()): Decimal {
+  // Remaining borrow capacity in weighted USD at the target LTV, in the
+  // same units as currentLTV/maxLTV (weighted borrow over unweighted
+  // collateral). Capacity is capped at the collateral-factor limit, so a
+  // target at or above maxLTV — including the default of 1 — gives the
+  // full remaining capacity.
+  public surplus(market: Market, targetLTV: Decimal = Decimal.one()): Decimal {
     const weightedCollateralValue = this.collateralUSDValue(market, new Set(), CollateralWeightMode.CollateralFactor);
+    const collateralValue = this.collateralUSDValue(market, new Set(), CollateralWeightMode.NoWeight);
     const totalBorrowValue = this.totalBorrowUsdWeighted(market);
+    const capacityAtTarget = weightedCollateralValue.min(
+      collateralValue.mul(targetLTV),
+    );
 
-    if (weightedCollateralValue.lessThan(totalBorrowValue)) {
+    if (capacityAtTarget.lessThan(totalBorrowValue)) {
       return Decimal.zero();
     }
 
-    return weightedCollateralValue.sub(totalBorrowValue);
+    return capacityAtTarget.sub(totalBorrowValue);
   }
 
   public withEstimateInterest(market: Market): Obligation {
@@ -342,14 +351,28 @@ export class Obligation {
     for (const [coinType, borrow] of this.borrowsMap.entries()) {
       const borrowCopy = borrow.clone();
       const updatedDebt = this.estimateDebtAmount(coinType, market);
+      const price = market.getBorrow(coinType).price();
       borrowCopy.setAmount(updatedDebt);
+      borrowCopy.setPrice(price);
+      borrowCopy.setUsdValue(
+        Decimal.fromBigInt(updatedDebt)
+          .mul(price)
+          .divDecimal(parseCoinDecimals(market.coinDecimal(coinType))),
+      );
       newBorrows.set(coinType, borrowCopy);
     }
 
     for (const [coinType, deposit] of this.depositsMap.entries()) {
       const depositCopy = deposit.clone();
       const updatedDeposit = this.estimateDepositAmount(coinType, market);
+      const price = market.getDeposit(coinType).price();
       depositCopy.setAmount(updatedDeposit);
+      depositCopy.setPrice(price);
+      depositCopy.setUsdValue(
+        Decimal.fromBigInt(updatedDeposit)
+          .mul(price)
+          .divDecimal(parseCoinDecimals(market.coinDecimal(coinType))),
+      );
       newDeposits.set(coinType, depositCopy);
     }
 

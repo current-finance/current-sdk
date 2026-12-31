@@ -42,6 +42,10 @@ export class AssetBorrow {
     this.valuation.amount = amount;
   }
 
+  setUsdValue(usd: Decimal) {
+    this.valuation.usd = usd;
+  }
+
   borrowIndex(): Decimal {
     return this._borrowIndex;
   }
@@ -117,6 +121,10 @@ export class AssetDeposit {
 
   setAmount(amount: bigint) {
     this.valuation.amount = amount;
+  }
+
+  setUsdValue(usd: Decimal) {
+    this.valuation.usd = usd;
   }
 
   get coinType(): TypeName {
