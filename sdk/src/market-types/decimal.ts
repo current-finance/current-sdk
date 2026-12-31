@@ -24,20 +24,44 @@ export class Decimal {
   }
 
   static fromNumber(value: number): Decimal {
-    const scaled = Math.floor(value * Math.pow(10, Decimal.PRECISION));
-    return new Decimal(BigInt(scaled));
+    if (!Number.isFinite(value)) {
+      throw new Error(`Invalid decimal number: ${value}`);
+    }
+    // Parse the shortest round-trip representation instead of scaling the
+    // float by 1e18, which loses integer precision above 2^53.
+    return Decimal.fromString(value.toString());
   }
 
   static fromString(value: string): Decimal {
-    const parts = value.split('.');
-    const integerPart = BigInt(parts[0] || '0');
-    const decimalPart = parts[1] || '';
-    
-    const paddedDecimal = decimalPart.padEnd(Decimal.PRECISION, '0').slice(0, Decimal.PRECISION);
-    const decimalValue = BigInt(paddedDecimal);
-    
-    const scaledValue = integerPart * BigInt(10 ** Decimal.PRECISION) + decimalValue;
-    return new Decimal(scaledValue);
+    const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(
+      value.trim(),
+    );
+    if (!match) {
+      throw new Error(`Invalid decimal string: ${value}`);
+    }
+
+    const [, sign, integerDigits = '', fractionDigits = '', fractionOnlyDigits, exponentText] =
+      match;
+    const digits = `${integerDigits}${fractionOnlyDigits ?? fractionDigits}`.replace(
+      /^0+(?=\d)/,
+      '',
+    );
+    const fractionLength = (fractionOnlyDigits ?? fractionDigits).length;
+    const exponent = exponentText ? Number(exponentText) : 0;
+    if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 1000) {
+      throw new Error(`Invalid decimal string: ${value}`);
+    }
+
+    // value = digits * 10^(exponent - fractionLength)
+    // raw   = value * 10^PRECISION
+    const scaleExponent = exponent - fractionLength + Decimal.PRECISION;
+    const magnitude = BigInt(digits || '0');
+    const scaledValue =
+      scaleExponent >= 0
+        ? magnitude * 10n ** BigInt(scaleExponent)
+        : magnitude / 10n ** BigInt(-scaleExponent);
+
+    return new Decimal(sign === '-' ? -scaledValue : scaledValue);
   }
 
   static fromRaw(value: bigint, decimals: number): Decimal {
@@ -132,7 +156,7 @@ export class Decimal {
     }
     return other;
   }
-  
+
   ceiling(): bigint {
     // Returns the ceiling of the decimal value as a bigint
     // Using the formula (value + WAD - 1) / WAD for positive values
@@ -143,9 +167,14 @@ export class Decimal {
   }
 
   floor(): bigint {
+    // BigInt division truncates toward zero, so negative values with a
+    // fractional part need one subtracted to reach the true floor.
+    if (this.value < 0n && this.value % Decimal.WAD !== 0n) {
+      return this.value / Decimal.WAD - 1n;
+    }
     return this.value / Decimal.WAD;
   }
-  
+
   isZero(): boolean {
     return this.value === 0n;
   }
